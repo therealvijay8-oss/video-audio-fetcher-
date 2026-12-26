@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Optional
 
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 import typer
 import uvicorn
@@ -63,18 +64,18 @@ def fetch(
                 cookies_from_browser=cookies_from_browser,
             )
         except AudioFetcherError as exc:
-            console.print(f"[bold red]Error:[/bold red] {exc}")
+            console.print(f"[bold red]Error:[/bold red] {escape(str(exc))}")
             raise typer.Exit(code=1) from exc
 
     size_mb = result.file_size_bytes / (1024 * 1024)
     console.print(
         Panel.fit(
             f"[bold green]Audio extracted successfully[/bold green]\n"
-            f"Title:    {result.title}\n"
-            f"Platform: {result.platform.value}\n"
-            f"Format:   {result.audio_format.value.upper()}\n"
+            f"Title:    {escape(result.title)}\n"
+            f"Platform: {escape(result.platform.value)}\n"
+            f"Format:   {escape(result.audio_format.value.upper())}\n"
             f"Size:     {size_mb:.2f} MB\n"
-            f"Saved to: {result.file_path}",
+            f"Saved to: {escape(str(result.file_path))}",
             title="Video Audio Fetcher",
         )
     )
@@ -95,15 +96,15 @@ def info(
         try:
             meta = inspect_video(url=url, cookies_from_browser=cookies_from_browser)
         except AudioFetcherError as exc:
-            console.print(f"[bold red]Error:[/bold red] {exc}")
+            console.print(f"[bold red]Error:[/bold red] {escape(str(exc))}")
             raise typer.Exit(code=1) from exc
 
     duration_str = f"{meta.duration:.0f}s" if meta.duration is not None else "Unknown"
     console.print(
         Panel.fit(
-            f"Title:    {meta.title}\n"
-            f"Platform: {meta.platform.value}\n"
-            f"Uploader: {meta.uploader or 'Unknown'}\n"
+            f"Title:    {escape(meta.title)}\n"
+            f"Platform: {escape(meta.platform.value)}\n"
+            f"Uploader: {escape(meta.uploader or 'Unknown')}\n"
             f"Duration: {duration_str}",
             title="Video Info",
         )

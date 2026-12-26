@@ -1,13 +1,19 @@
 """Core audio extraction logic powered by yt-dlp and ffmpeg."""
 
+import ipaddress
 from pathlib import Path
 import shutil
+import socket
 from typing import Any, Callable, Optional
 from urllib.parse import urlparse
 
 import yt_dlp
+from yt_dlp.cookies import SUPPORTED_BROWSERS
 
 from video_audio_fetcher.models import AudioFormat, Platform, VideoMetadata, FetchResult
+
+_ALLOWED_QUALITIES = frozenset({"64", "96", "128", "192", "256", "320"})
+_BLOCKED_HOSTNAMES = frozenset({"localhost", "localhost.localdomain"})
 
 _PLATFORM_DOMAINS: dict[Platform, tuple[str, ...]] = {
     Platform.YOUTUBE: ("youtube.com", "youtu.be", "youtube-nocookie.com"),
@@ -32,17 +38,50 @@ class ExtractionError(AudioFetcherError):
     """Raised when yt-dlp fails to inspect or extract audio."""
 
 
+def _is_public_ip(ip_str: str) -> bool:
+    """Return True only if the IP address is globally routable."""
+    addr = ipaddress.ip_address(ip_str)
+    return not (
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_reserved
+        or addr.is_unspecified
+    )
+
+
 def validate_url(url: str) -> str:
-    """Validate that the input is a well-formed HTTP(S) URL."""
+    """Validate that the input is a well-formed public HTTP(S) URL."""
     cleaned = url.strip()
     if not cleaned:
         raise InvalidURLError("URL must not be empty.")
 
     parsed = urlparse(cleaned)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc or not parsed.hostname:
         raise InvalidURLError(
             f"Invalid URL '{cleaned}'. Provide a valid http:// or https:// video URL."
         )
+
+    hostname = parsed.hostname.lower().rstrip(".")
+    if hostname in _BLOCKED_HOSTNAMES or hostname.endswith(".local"):
+        raise InvalidURLError("Local or private network URLs are not allowed.")
+
+    try:
+        ipaddress.ip_address(hostname)
+    except ValueError:
+        try:
+            infos = socket.getaddrinfo(hostname, None, proto=socket.IPPROTO_TCP)
+        except OSError:
+            return cleaned
+        for info in infos:
+            ip_str = info[4][0]
+            if not _is_public_ip(ip_str):
+                raise InvalidURLError("Local or private network URLs are not allowed.")
+    else:
+        if not _is_public_ip(hostname):
+            raise InvalidURLError("Local or private network URLs are not allowed.")
+
     return cleaned
 
 
@@ -66,9 +105,13 @@ def _build_base_opts(cookies_from_browser: Optional[str] = None) -> dict[str, An
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,
+        "socket_timeout": 30,
     }
     if cookies_from_browser:
-        opts["cookiesfrombrowser"] = (cookies_from_browser.strip().lower(),)
+        browser = cookies_from_browser.strip().lower()
+        if browser not in SUPPORTED_BROWSERS:
+            raise InvalidURLError(f"Unsupported browser for cookies: '{browser}'.")
+        opts["cookiesfrombrowser"] = (browser,)
     return opts
 
 
@@ -110,24 +153,19 @@ def _resolve_extracted_file(
     audio_format: AudioFormat,
 ) -> Path:
     """Resolve the final extracted audio file path after postprocessing."""
+    resolved_dir = output_dir.resolve()
     requested = info.get("requested_downloads") or []
     for item in requested:
         filepath = item.get("filepath")
-        if filepath and Path(filepath).exists():
-            return Path(filepath)
+        if filepath:
+            candidate_path = Path(filepath).resolve()
+            if candidate_path.is_relative_to(resolved_dir) and candidate_path.is_file():
+                return candidate_path
 
     prepared = Path(ydl.prepare_filename(info))
-    candidate = prepared.with_suffix(f".{audio_format.value}")
-    if candidate.exists():
+    candidate = prepared.with_suffix(f".{audio_format.value}").resolve()
+    if candidate.is_relative_to(resolved_dir) and candidate.is_file():
         return candidate
-
-    matches = sorted(
-        output_dir.glob(f"*.{audio_format.value}"),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    )
-    if matches:
-        return matches[0]
 
     raise ExtractionError("Audio extraction finished, but output file was not found.")
 
@@ -142,6 +180,10 @@ def fetch_audio(
 ) -> FetchResult:
     """Download a video and extract its audio track into the target format."""
     cleaned_url = validate_url(url)
+    if quality not in _ALLOWED_QUALITIES:
+        raise InvalidURLError(
+            f"Unsupported audio quality '{quality}'. Choose one of: {sorted(_ALLOWED_QUALITIES)}."
+        )
     if not is_ffmpeg_available():
         raise DependencyError(
             "ffmpeg is required for audio extraction but was not found on PATH."

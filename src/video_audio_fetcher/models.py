@@ -51,10 +51,6 @@ class FetchRequest(BaseModel):
         pattern=r"^(64|96|128|192|256|320)$",
         description="Preferred audio bitrate in kbps (for lossy formats).",
     )
-    cookies_from_browser: Optional[str] = Field(
-        default=None,
-        description="Optional browser name for cookies (e.g. chrome, edge, firefox).",
-    )
 
 
 class FetchResult(BaseModel):

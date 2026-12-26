@@ -1,5 +1,6 @@
 """FastAPI backend and Web UI for Video Audio Fetcher."""
 
+import logging
 import os
 from pathlib import Path
 from typing import Optional
@@ -19,6 +20,7 @@ from video_audio_fetcher.extractor import (
 )
 from video_audio_fetcher.models import FetchRequest, Platform, VideoMetadata
 
+logger = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).parent / "static"
 
 
@@ -31,7 +33,6 @@ class InspectRequest(BaseModel):
     """Request body for video inspection."""
 
     url: str = Field(..., min_length=1)
-    cookies_from_browser: Optional[str] = None
 
 
 class FetchAPIResponse(BaseModel):
@@ -55,13 +56,16 @@ app = FastAPI(
 
 
 def _handle_extractor_error(exc: Exception) -> HTTPException:
-    """Map domain exceptions to appropriate HTTP status codes."""
+    """Map domain exceptions to sanitized HTTP status codes."""
     if isinstance(exc, InvalidURLError):
         return HTTPException(status_code=400, detail=str(exc))
     if isinstance(exc, DependencyError):
-        return HTTPException(status_code=503, detail=str(exc))
+        logger.error("Dependency error: %s", exc)
+        return HTTPException(status_code=503, detail="Audio processing dependency unavailable.")
     if isinstance(exc, ExtractionError):
-        return HTTPException(status_code=422, detail=str(exc))
+        logger.warning("Extraction error: %s", exc)
+        return HTTPException(status_code=422, detail="Unable to extract audio from the provided URL.")
+    logger.exception("Unhandled extractor error")
     return HTTPException(status_code=500, detail="Internal server error.")
 
 
@@ -87,10 +91,7 @@ def health() -> dict[str, object]:
 def api_info(payload: InspectRequest) -> VideoMetadata:
     """Inspect video metadata without downloading."""
     try:
-        return inspect_video(
-            url=payload.url,
-            cookies_from_browser=payload.cookies_from_browser,
-        )
+        return inspect_video(url=payload.url)
     except Exception as exc:
         raise _handle_extractor_error(exc) from exc
 
@@ -105,7 +106,6 @@ def api_fetch(payload: FetchRequest) -> FetchAPIResponse:
             output_dir=downloads_dir,
             audio_format=payload.audio_format,
             quality=payload.quality,
-            cookies_from_browser=payload.cookies_from_browser,
         )
     except Exception as exc:
         raise _handle_extractor_error(exc) from exc
@@ -118,18 +118,26 @@ def api_fetch(payload: FetchRequest) -> FetchAPIResponse:
         file_size_bytes=result.file_size_bytes,
         duration=result.duration,
         uploader=result.uploader,
-        download_url=f"/api/download/{quote(result.filename)}",
+        download_url=f"/api/download/{quote(result.filename, safe='')}",
     )
 
 
 @app.get("/api/download/{filename}")
 def api_download(filename: str) -> FileResponse:
     """Download an extracted audio file safely."""
-    if "/" in filename or "\\" in filename or ".." in filename:
+    if (
+        not filename
+        or filename in {".", ".."}
+        or any(ch in filename for ch in ("/", "\\", "\x00", ":"))
+    ):
         raise HTTPException(status_code=400, detail="Invalid filename.")
 
     downloads_dir = get_downloads_dir()
-    target = (downloads_dir / filename).resolve()
+    try:
+        target = (downloads_dir / filename).resolve()
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid filename.") from exc
+
     if target.parent != downloads_dir or not target.is_file():
         raise HTTPException(status_code=404, detail="Audio file not found.")
 

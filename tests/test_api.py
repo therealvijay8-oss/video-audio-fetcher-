@@ -72,3 +72,18 @@ def test_api_download_rejects_traversal(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("VAF_DOWNLOADS_DIR", str(tmp_path))
     res = client.get("/api/download/..%5Csecret.txt")
     assert res.status_code == 400
+
+
+def test_api_download_rejects_null_byte(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("VAF_DOWNLOADS_DIR", str(tmp_path))
+    res = client.get("/api/download/a%00b.mp3")
+    assert res.status_code == 400
+
+
+def test_api_download_allows_double_dot_in_title(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("VAF_DOWNLOADS_DIR", str(tmp_path))
+    audio_file = tmp_path / "Wait..What_abc_.mp3"
+    audio_file.write_bytes(b"ok")
+    res = client.get("/api/download/Wait..What_abc_.mp3")
+    assert res.status_code == 200
+    assert res.content == b"ok"

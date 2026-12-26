@@ -47,3 +47,18 @@ def test_cli_fetch_command(tmp_path: Path) -> None:
     assert result.exit_code == 0
     assert "Audio extracted successfully" in result.stdout
     assert "WAV" in result.stdout
+
+
+def test_cli_escapes_rich_markup_in_title() -> None:
+    meta = VideoMetadata(
+        title="Track [/red] [bold]Test",
+        url="https://youtu.be/abc",
+        platform=Platform.YOUTUBE,
+        duration=12.0,
+        uploader="User[/cyan]",
+    )
+    with patch("video_audio_fetcher.cli.inspect_video", return_value=meta):
+        result = runner.invoke(app, ["info", "https://youtu.be/abc"])
+
+    assert result.exit_code == 0
+    assert "Track [/red] [bold]Test" in result.stdout

@@ -112,3 +112,49 @@ def test_fetch_audio_raises_when_output_missing(tmp_path: Path) -> None:
     ):
         with pytest.raises(ExtractionError):
             fetch_audio("https://www.facebook.com/watch/?v=1", output_dir=tmp_path)
+
+
+@pytest.mark.parametrize(
+    "private_url",
+    [
+        "http://127.0.0.1:8000/video",
+        "http://localhost:8080/video",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.1/video",
+        "http://[::1]/video",
+    ],
+)
+def test_validate_url_blocks_private_and_local_hosts(private_url: str) -> None:
+    with pytest.raises(InvalidURLError):
+        validate_url(private_url)
+
+
+def test_fetch_audio_rejects_unsupported_browser(tmp_path: Path) -> None:
+    with patch("video_audio_fetcher.extractor.is_ffmpeg_available", return_value=True):
+        with pytest.raises(InvalidURLError):
+            fetch_audio(
+                "https://youtu.be/abc",
+                output_dir=tmp_path,
+                cookies_from_browser="notabrowser",
+            )
+
+
+def test_fetch_audio_rejects_invalid_quality(tmp_path: Path) -> None:
+    with pytest.raises(InvalidURLError):
+        fetch_audio("https://youtu.be/abc", output_dir=tmp_path, quality="5")
+
+
+def test_fetch_audio_does_not_leak_existing_files_on_miss(tmp_path: Path) -> None:
+    (tmp_path / "other_user_audio.mp3").write_bytes(b"other-data")
+    mock_ydl = MagicMock()
+    mock_ydl.extract_info.return_value = {"title": "Missing"}
+    mock_ydl.prepare_filename.return_value = str(tmp_path / "Missing.webm")
+    mock_cm = MagicMock()
+    mock_cm.__enter__.return_value = mock_ydl
+
+    with (
+        patch("video_audio_fetcher.extractor.is_ffmpeg_available", return_value=True),
+        patch("video_audio_fetcher.extractor.yt_dlp.YoutubeDL", return_value=mock_cm),
+    ):
+        with pytest.raises(ExtractionError):
+            fetch_audio("https://www.facebook.com/watch/?v=1", output_dir=tmp_path)
