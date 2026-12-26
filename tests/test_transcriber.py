@@ -27,7 +27,10 @@ def test_transcribe_audio_file_success(tmp_path: Path) -> None:
     mock_model = MagicMock()
     mock_model.transcribe.return_value = (iter(mock_segments), mock_info)
 
-    with patch("video_audio_fetcher.transcriber._load_whisper_model", return_value=mock_model):
+    with (
+        patch("video_audio_fetcher.transcriber._decode_audio_to_float32", return_value=[0.0]),
+        patch("video_audio_fetcher.transcriber._load_whisper_model", return_value=mock_model),
+    ):
         text, segments, lang, prob = transcribe_audio_file(audio, WhisperModelSize.BASE)
 
     assert text == "Hello world This is a test."

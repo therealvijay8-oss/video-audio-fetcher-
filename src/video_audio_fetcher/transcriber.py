@@ -3,10 +3,12 @@
 from functools import lru_cache
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 from typing import Optional
 
 from faster_whisper import WhisperModel
+import numpy as np
 
 from video_audio_fetcher.extractor import (
     AudioFetcherError,
@@ -21,6 +23,7 @@ from video_audio_fetcher.models import (
 )
 
 _LANGUAGE_CODE_RE = re.compile(r"^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,4})?$")
+_SAMPLE_RATE = 16000
 
 
 class TranscriptionError(AudioFetcherError):
@@ -35,6 +38,32 @@ def _load_whisper_model(
 ) -> WhisperModel:
     """Load and cache a faster-whisper model instance."""
     return WhisperModel(model_size, device=device, compute_type=compute_type)
+
+
+def _decode_audio_to_float32(audio_path: Path) -> np.ndarray:
+    """Decode an audio file to 16kHz mono float32 PCM using ffmpeg."""
+    cmd = [
+        "ffmpeg",
+        "-nostdin",
+        "-threads",
+        "0",
+        "-i",
+        str(audio_path),
+        "-f",
+        "s16le",
+        "-ac",
+        "1",
+        "-acodec",
+        "pcm_s16le",
+        "-ar",
+        str(_SAMPLE_RATE),
+        "-",
+    ]
+    proc = subprocess.run(cmd, capture_output=True, check=False)
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise TranscriptionError(f"ffmpeg failed to decode audio: {err}")
+    return np.frombuffer(proc.stdout, np.int16).astype(np.float32) / 32768.0
 
 
 def _validate_language(language: Optional[str]) -> Optional[str]:
@@ -63,9 +92,10 @@ def transcribe_audio_file(
 
     lang_code = _validate_language(language)
     try:
+        audio_data = _decode_audio_to_float32(path)
         model = _load_whisper_model(model_size.value)
         raw_segments, info = model.transcribe(
-            str(path),
+            audio_data,
             language=lang_code,
             vad_filter=True,
         )
