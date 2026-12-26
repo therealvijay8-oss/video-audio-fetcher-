@@ -24,6 +24,11 @@ from video_audio_fetcher.models import (
 
 _LANGUAGE_CODE_RE = re.compile(r"^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,4})?$")
 _SAMPLE_RATE = 16000
+_ARABIC_SCRIPT_RE = re.compile(r"[\u0600-\u06FF]")
+_DEVANAGARI_PROMPTS: dict[str, str] = {
+    "hi": "यह हिंदी भाषा में देवनागरी लिपि में लिखा गया पाठ है।",
+    "mr": "हे मराठी भाषेत देवनागरी लिपीत लिहिलेले आहे.",
+}
 
 
 class TranscriptionError(AudioFetcherError):
@@ -94,9 +99,11 @@ def transcribe_audio_file(
     try:
         audio_data = _decode_audio_to_float32(path)
         model = _load_whisper_model(model_size.value)
+        prompt = _DEVANAGARI_PROMPTS.get(lang_code or "")
         raw_segments, info = model.transcribe(
             audio_data,
             language=lang_code,
+            initial_prompt=prompt,
             vad_filter=True,
         )
         segments = [
@@ -108,13 +115,36 @@ def transcribe_audio_file(
             for seg in raw_segments
             if seg.text.strip()
         ]
+        detected_lang = getattr(info, "language", lang_code or "unknown")
+        full_text = " ".join(seg.text for seg in segments).strip()
+
+        # If auto-detected Hindi/Marathi came out in Perso-Arabic/Urdu script, re-decode with Devanagari prompt.
+        if (
+            lang_code is None
+            and detected_lang in _DEVANAGARI_PROMPTS
+            and _ARABIC_SCRIPT_RE.search(full_text)
+        ):
+            raw_segments, info = model.transcribe(
+                audio_data,
+                language=detected_lang,
+                initial_prompt=_DEVANAGARI_PROMPTS[detected_lang],
+                vad_filter=True,
+            )
+            segments = [
+                TranscriptSegment(
+                    start=round(float(seg.start), 2),
+                    end=round(float(seg.end), 2),
+                    text=seg.text.strip(),
+                )
+                for seg in raw_segments
+                if seg.text.strip()
+            ]
+            full_text = " ".join(seg.text for seg in segments).strip()
     except TranscriptionError:
         raise
     except Exception as exc:
         raise TranscriptionError(f"Failed to transcribe audio: {exc}") from exc
 
-    full_text = " ".join(seg.text for seg in segments).strip()
-    detected_lang = getattr(info, "language", lang_code or "unknown")
     prob = round(float(getattr(info, "language_probability", 0.0)), 4)
     return full_text, segments, detected_lang, prob
 

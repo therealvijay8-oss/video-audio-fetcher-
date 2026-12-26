@@ -84,3 +84,28 @@ def test_fetch_and_transcribe_saves_txt(tmp_path: Path) -> None:
     assert res.language == "mr"
     assert res.transcript_filename == "reel_123.txt"
     assert (out_dir / "reel_123.txt").read_text(encoding="utf-8") == "Namaskar mitrano"
+
+
+def test_transcribe_retries_with_devanagari_prompt_on_arabic_script(tmp_path: Path) -> None:
+    audio = tmp_path / "hi.mp3"
+    audio.write_bytes(b"fake")
+
+    urdu_segs = [SimpleNamespace(start=0.0, end=2.0, text="آپ کیسے ہیں")]
+    devanagari_segs = [SimpleNamespace(start=0.0, end=2.0, text="आप कैसे हैं")]
+    info = SimpleNamespace(language="hi", language_probability=0.96)
+
+    mock_model = MagicMock()
+    mock_model.transcribe.side_effect = [
+        (iter(urdu_segs), info),
+        (iter(devanagari_segs), info),
+    ]
+
+    with (
+        patch("video_audio_fetcher.transcriber._decode_audio_to_float32", return_value=[0.0]),
+        patch("video_audio_fetcher.transcriber._load_whisper_model", return_value=mock_model),
+    ):
+        text, _, lang, _ = transcribe_audio_file(audio, WhisperModelSize.BASE)
+
+    assert lang == "hi"
+    assert text == "आप कैसे हैं"
+    assert mock_model.transcribe.call_count == 2
