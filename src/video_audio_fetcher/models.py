@@ -64,3 +64,51 @@ class FetchResult(BaseModel):
     file_size_bytes: int
     duration: Optional[float] = None
     uploader: Optional[str] = None
+
+
+class WhisperModelSize(str, Enum):
+    """Supported faster-whisper model sizes."""
+
+    TINY = "tiny"
+    BASE = "base"
+    SMALL = "small"
+    MEDIUM = "medium"
+    LARGE_V3 = "large-v3"
+
+
+class TranscriptSegment(BaseModel):
+    """A single timestamped segment of transcribed speech."""
+
+    start: float
+    end: float
+    text: str
+
+
+class TranscribeRequest(BaseModel):
+    """Request payload for transcribing a video URL to text."""
+
+    url: str = Field(..., min_length=1, description="Video URL to transcribe.")
+    model_size: WhisperModelSize = Field(
+        default=WhisperModelSize.BASE,
+        description="Whisper model size.",
+    )
+    language: Optional[str] = Field(
+        default=None,
+        max_length=16,
+        description="Optional ISO-639-1 language code (e.g. en, hi, mr). Auto-detected if omitted.",
+    )
+
+
+class TranscriptResult(BaseModel):
+    """Result returned after video audio transcription completes."""
+
+    title: str
+    platform: Platform
+    language: str
+    language_probability: float
+    text: str
+    segments: list[TranscriptSegment]
+    duration: Optional[float] = None
+    uploader: Optional[str] = None
+    transcript_file_path: Optional[Path] = None
+    transcript_filename: Optional[str] = None

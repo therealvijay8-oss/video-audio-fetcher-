@@ -14,7 +14,8 @@ from video_audio_fetcher.extractor import (
     fetch_audio,
     inspect_video,
 )
-from video_audio_fetcher.models import AudioFormat
+from video_audio_fetcher.models import AudioFormat, WhisperModelSize
+from video_audio_fetcher.transcriber import fetch_and_transcribe
 
 app = typer.Typer(
     name="vaf",
@@ -107,6 +108,63 @@ def info(
             f"Uploader: {escape(meta.uploader or 'Unknown')}\n"
             f"Duration: {duration_str}",
             title="Video Info",
+        )
+    )
+
+
+@app.command()
+def transcribe(
+    url: str = typer.Argument(..., help="Video URL to transcribe to text."),
+    model_size: WhisperModelSize = typer.Option(
+        WhisperModelSize.BASE,
+        "--model",
+        "-m",
+        case_sensitive=False,
+        help="Whisper model size (tiny, base, small, medium, large-v3).",
+    ),
+    language: Optional[str] = typer.Option(
+        None,
+        "--language",
+        "-l",
+        help="Optional ISO language code (e.g. en, hi, mr). Auto-detected if omitted.",
+    ),
+    output: Path = typer.Option(
+        Path("downloads"),
+        "--output",
+        "-o",
+        help="Directory where transcript .txt files are saved.",
+    ),
+    cookies_from_browser: Optional[str] = typer.Option(
+        None,
+        "--cookies-from-browser",
+        "-c",
+        help="Browser name to read cookies from (e.g. chrome, edge, firefox).",
+    ),
+) -> None:
+    """Download video audio and transcribe it to text using Whisper."""
+    with console.status("[bold cyan]Extracting audio & transcribing...[/bold cyan]"):
+        try:
+            result = fetch_and_transcribe(
+                url=url,
+                output_dir=output,
+                model_size=model_size,
+                language=language,
+                cookies_from_browser=cookies_from_browser,
+                save_txt=True,
+            )
+        except AudioFetcherError as exc:
+            console.print(f"[bold red]Error:[/bold red] {escape(str(exc))}")
+            raise typer.Exit(code=1) from exc
+
+    console.print(
+        Panel.fit(
+            f"[bold green]Transcription completed[/bold green]\n"
+            f"Title:    {escape(result.title)}\n"
+            f"Platform: {escape(result.platform.value)}\n"
+            f"Language: {escape(result.language)} ({result.language_probability:.0%})\n"
+            f"Saved to: {escape(str(result.transcript_file_path))}\n\n"
+            f"{escape(result.text or '(No speech detected)')}",
+            title="Video Transcript",
         )
     )
 

@@ -43,6 +43,12 @@ Inspect video metadata without downloading:
 vaf info "https://www.facebook.com/watch/?v=EXAMPLE"
 ```
 
+Transcribe any video's audio to text (powered locally by `faster-whisper`, auto-detects language including English, Hindi, Marathi, etc.):
+
+```bash
+vaf transcribe "https://www.instagram.com/reel/EXAMPLE/" --model base --output ./downloads
+```
+
 For private/age-restricted Instagram or Facebook videos, pass browser cookies:
 
 ```bash
@@ -64,7 +70,8 @@ Then open [http://127.0.0.1:8000](http://127.0.0.1:8000) in your browser.
 - `GET /health` — Check server and `ffmpeg` availability
 - `POST /api/info` — Inspect video metadata (`{"url": "..."}`)
 - `POST /api/fetch` — Extract audio (`{"url": "...", "audio_format": "mp3", "quality": "192"}`)
-- `GET /api/download/{filename}` — Download extracted audio file
+- `POST /api/transcribe` — Transcribe video audio to text (`{"url": "...", "model_size": "base", "language": null}`)
+- `GET /api/download/{filename}` — Download extracted audio or `.txt` transcript file
 
 ## Running Tests
 

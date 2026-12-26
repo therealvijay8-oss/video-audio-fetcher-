@@ -6,7 +6,13 @@ from unittest.mock import patch
 from typer.testing import CliRunner
 
 from video_audio_fetcher.cli import app
-from video_audio_fetcher.models import AudioFormat, FetchResult, Platform, VideoMetadata
+from video_audio_fetcher.models import (
+    AudioFormat,
+    FetchResult,
+    Platform,
+    TranscriptResult,
+    VideoMetadata,
+)
 
 runner = CliRunner()
 
@@ -62,3 +68,27 @@ def test_cli_escapes_rich_markup_in_title() -> None:
 
     assert result.exit_code == 0
     assert "Track [/red] [bold]Test" in result.stdout
+
+
+def test_cli_transcribe_command(tmp_path: Path) -> None:
+    txt_file = tmp_path / "reel.txt"
+    txt_file.write_text("Hello world", encoding="utf-8")
+    mock_res = TranscriptResult(
+        title="Reel [Test]",
+        platform=Platform.INSTAGRAM,
+        language="en",
+        language_probability=0.97,
+        text="Hello world",
+        segments=[],
+        transcript_file_path=txt_file,
+        transcript_filename="reel.txt",
+    )
+    with patch("video_audio_fetcher.cli.fetch_and_transcribe", return_value=mock_res):
+        result = runner.invoke(
+            app,
+            ["transcribe", "https://www.instagram.com/reel/123/", "--output", str(tmp_path)],
+        )
+
+    assert result.exit_code == 0
+    assert "Transcription completed" in result.stdout
+    assert "Hello world" in result.stdout

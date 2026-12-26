@@ -18,7 +18,14 @@ from video_audio_fetcher.extractor import (
     inspect_video,
     is_ffmpeg_available,
 )
-from video_audio_fetcher.models import FetchRequest, Platform, VideoMetadata
+from video_audio_fetcher.models import (
+    FetchRequest,
+    Platform,
+    TranscribeRequest,
+    TranscriptSegment,
+    VideoMetadata,
+)
+from video_audio_fetcher.transcriber import TranscriptionError, fetch_and_transcribe
 
 logger = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).parent / "static"
@@ -48,6 +55,21 @@ class FetchAPIResponse(BaseModel):
     download_url: str
 
 
+class TranscribeAPIResponse(BaseModel):
+    """Response payload for a completed video transcription."""
+
+    title: str
+    platform: Platform
+    language: str
+    language_probability: float
+    text: str
+    segments: list[TranscriptSegment]
+    duration: Optional[float] = None
+    uploader: Optional[str] = None
+    transcript_filename: Optional[str] = None
+    download_url: Optional[str] = None
+
+
 app = FastAPI(
     title="Video Audio Fetcher",
     description="Extract audio from YouTube, Instagram, Facebook, and other video URLs.",
@@ -62,9 +84,9 @@ def _handle_extractor_error(exc: Exception) -> HTTPException:
     if isinstance(exc, DependencyError):
         logger.error("Dependency error: %s", exc)
         return HTTPException(status_code=503, detail="Audio processing dependency unavailable.")
-    if isinstance(exc, ExtractionError):
-        logger.warning("Extraction error: %s", exc)
-        return HTTPException(status_code=422, detail="Unable to extract audio from the provided URL.")
+    if isinstance(exc, (ExtractionError, TranscriptionError)):
+        logger.warning("Processing error: %s", exc)
+        return HTTPException(status_code=422, detail="Unable to process the provided URL.")
     logger.exception("Unhandled extractor error")
     return HTTPException(status_code=500, detail="Internal server error.")
 
@@ -119,6 +141,40 @@ def api_fetch(payload: FetchRequest) -> FetchAPIResponse:
         duration=result.duration,
         uploader=result.uploader,
         download_url=f"/api/download/{quote(result.filename, safe='')}",
+    )
+
+
+@app.post("/api/transcribe", response_model=TranscribeAPIResponse)
+def api_transcribe(payload: TranscribeRequest) -> TranscribeAPIResponse:
+    """Extract audio from a video URL and transcribe it to text."""
+    downloads_dir = get_downloads_dir()
+    try:
+        result = fetch_and_transcribe(
+            url=payload.url,
+            output_dir=downloads_dir,
+            model_size=payload.model_size,
+            language=payload.language,
+            save_txt=True,
+        )
+    except Exception as exc:
+        raise _handle_extractor_error(exc) from exc
+
+    dl_url = (
+        f"/api/download/{quote(result.transcript_filename, safe='')}"
+        if result.transcript_filename
+        else None
+    )
+    return TranscribeAPIResponse(
+        title=result.title,
+        platform=result.platform,
+        language=result.language,
+        language_probability=result.language_probability,
+        text=result.text,
+        segments=result.segments,
+        duration=result.duration,
+        uploader=result.uploader,
+        transcript_filename=result.transcript_filename,
+        download_url=dl_url,
     )
 
 

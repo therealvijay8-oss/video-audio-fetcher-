@@ -171,6 +171,25 @@
       text-decoration: none;
       font-size: 0.9rem;
     }
+    .transcript-box {
+      width: 100%;
+      min-height: 150px;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #060a14;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.92rem;
+      line-height: 1.5;
+      resize: vertical;
+      margin-bottom: 12px;
+    }
+    .transcript-actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
   </style>
 </head>
 <body>
@@ -211,9 +230,26 @@
         </div>
       </div>
 
+      <div class="row">
+        <div>
+          <label for="model-size">Whisper Model (for Text)</label>
+          <select id="model-size">
+            <option value="tiny">Tiny (Fastest)</option>
+            <option value="base" selected>Base (Balanced)</option>
+            <option value="small">Small (More Accurate)</option>
+            <option value="medium">Medium (High Accuracy)</option>
+          </select>
+        </div>
+        <div>
+          <label for="language">Language (Optional)</label>
+          <input id="language" type="text" placeholder="Auto-detect (or en, hi, mr)" />
+        </div>
+      </div>
+
       <div class="actions">
         <button type="button" id="inspect-btn" class="btn-secondary">Inspect Info</button>
         <button type="submit" id="fetch-btn" class="btn-primary">Fetch Audio</button>
+        <button type="button" id="transcribe-btn" class="btn-primary">Transcribe to Text</button>
       </div>
     </form>
 
@@ -225,6 +261,16 @@
       <audio id="audio-preview" controls></audio>
       <a id="download-link" class="download-link" href="#" download>Download Audio</a>
     </div>
+
+    <div id="transcript-card" class="result-card">
+      <div id="transcript-title" class="result-title"></div>
+      <div id="transcript-meta" class="result-meta"></div>
+      <textarea id="transcript-text" class="transcript-box" readonly></textarea>
+      <div class="transcript-actions">
+        <button type="button" id="copy-btn" class="btn-secondary" style="flex:0 0 auto;">Copy Text</button>
+        <a id="transcript-download-link" class="download-link" href="#" download>Download .txt</a>
+      </div>
+    </div>
   </main>
 
   <script>
@@ -232,14 +278,23 @@
     const urlInput = document.getElementById("url");
     const formatSelect = document.getElementById("format");
     const qualitySelect = document.getElementById("quality");
+    const modelSelect = document.getElementById("model-size");
+    const languageInput = document.getElementById("language");
     const inspectBtn = document.getElementById("inspect-btn");
     const fetchBtn = document.getElementById("fetch-btn");
+    const transcribeBtn = document.getElementById("transcribe-btn");
     const statusBox = document.getElementById("status");
     const resultCard = document.getElementById("result");
     const resultTitle = document.getElementById("result-title");
     const resultMeta = document.getElementById("result-meta");
     const audioPreview = document.getElementById("audio-preview");
     const downloadLink = document.getElementById("download-link");
+    const transcriptCard = document.getElementById("transcript-card");
+    const transcriptTitle = document.getElementById("transcript-title");
+    const transcriptMeta = document.getElementById("transcript-meta");
+    const transcriptText = document.getElementById("transcript-text");
+    const copyBtn = document.getElementById("copy-btn");
+    const transcriptDownloadLink = document.getElementById("transcript-download-link");
 
     function setStatus(message, type) {
       statusBox.textContent = message;
@@ -254,6 +309,7 @@
     function setBusy(busy) {
       inspectBtn.disabled = busy;
       fetchBtn.disabled = busy;
+      transcribeBtn.disabled = busy;
     }
 
     inspectBtn.addEventListener("click", async () => {
@@ -261,6 +317,7 @@
       if (!url) return;
       clearStatus();
       resultCard.classList.remove("visible");
+      transcriptCard.classList.remove("visible");
       setBusy(true);
       setStatus("Inspecting video metadata...", "info");
       try {
@@ -286,6 +343,7 @@
       if (!url) return;
       clearStatus();
       resultCard.classList.remove("visible");
+      transcriptCard.classList.remove("visible");
       setBusy(true);
       setStatus("Downloading and extracting audio... This may take a moment.", "info");
       try {
@@ -313,6 +371,54 @@
       } finally {
         setBusy(false);
       }
+    });
+
+    transcribeBtn.addEventListener("click", async () => {
+      const url = urlInput.value.trim();
+      if (!url) return;
+      clearStatus();
+      resultCard.classList.remove("visible");
+      transcriptCard.classList.remove("visible");
+      setBusy(true);
+      setStatus("Extracting audio & transcribing to text... First run may download the Whisper model.", "info");
+      try {
+        const lang = languageInput.value.trim() || null;
+        const res = await fetch("/api/transcribe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url,
+            model_size: modelSelect.value,
+            language: lang,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Transcription failed");
+        clearStatus();
+        transcriptTitle.textContent = data.title;
+        const pct = Math.round((data.language_probability || 0) * 100);
+        transcriptMeta.textContent = `${data.platform.toUpperCase()} • Language: ${data.language} (${pct}%)`;
+        transcriptText.value = data.text || "(No speech detected)";
+        if (data.download_url) {
+          transcriptDownloadLink.href = data.download_url;
+          transcriptDownloadLink.download = data.transcript_filename || "transcript.txt";
+          transcriptDownloadLink.style.display = "inline-block";
+        } else {
+          transcriptDownloadLink.style.display = "none";
+        }
+        transcriptCard.classList.add("visible");
+      } catch (err) {
+        setStatus(err.message, "error");
+      } finally {
+        setBusy(false);
+      }
+    });
+
+    copyBtn.addEventListener("click", async () => {
+      if (!transcriptText.value) return;
+      await navigator.clipboard.writeText(transcriptText.value);
+      copyBtn.textContent = "Copied!";
+      setTimeout(() => { copyBtn.textContent = "Copy Text"; }, 1500);
     });
   </script>
 </body>

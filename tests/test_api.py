@@ -6,7 +6,14 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from video_audio_fetcher.api import app
-from video_audio_fetcher.models import AudioFormat, FetchResult, Platform, VideoMetadata
+from video_audio_fetcher.models import (
+    AudioFormat,
+    FetchResult,
+    Platform,
+    TranscriptResult,
+    TranscriptSegment,
+    VideoMetadata,
+)
 
 client = TestClient(app)
 
@@ -87,3 +94,33 @@ def test_api_download_allows_double_dot_in_title(tmp_path: Path, monkeypatch) ->
     res = client.get("/api/download/Wait..What_abc_.mp3")
     assert res.status_code == 200
     assert res.content == b"ok"
+
+
+def test_api_transcribe_success(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("VAF_DOWNLOADS_DIR", str(tmp_path))
+    txt_file = tmp_path / "video.txt"
+    txt_file.write_text("Hello from video", encoding="utf-8")
+
+    mock_res = TranscriptResult(
+        title="Test Video",
+        platform=Platform.YOUTUBE,
+        language="en",
+        language_probability=0.99,
+        text="Hello from video",
+        segments=[TranscriptSegment(start=0.0, end=2.0, text="Hello from video")],
+        duration=2.0,
+        uploader="Tester",
+        transcript_file_path=txt_file,
+        transcript_filename="video.txt",
+    )
+    with patch("video_audio_fetcher.api.fetch_and_transcribe", return_value=mock_res):
+        res = client.post(
+            "/api/transcribe",
+            json={"url": "https://youtu.be/abc", "model_size": "base"},
+        )
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["text"] == "Hello from video"
+    assert body["language"] == "en"
+    assert body["download_url"] == "/api/download/video.txt"
